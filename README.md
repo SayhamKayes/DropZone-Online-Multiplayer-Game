@@ -2,7 +2,7 @@
   <img src="./assets/logo.svg" alt="DropZone - Online Multiplayer Battle Royale" width="460" />
 </p>
 
-<h1 align="center">DropZone - 25-Player 3D Tactical Battle Royale FPS</h1>
+<h1 align="center">DropZone - Online Multiplayer Battle Royale</h1>
 
 <p align="center">
   <strong>Authoritative WebSocket Multiplayer &bull; Three.js 3D Island &bull; PUBG-Style Enterable Houses &amp; Loot &bull; CrazyGames SDK v3 Ready</strong>
