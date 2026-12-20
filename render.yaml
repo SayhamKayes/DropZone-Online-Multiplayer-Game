@@ -1,0 +1,19 @@
+services:
+  - type: web
+    name: dropzone-25-server
+    runtime: docker
+    dockerfilePath: ./Dockerfile
+    plan: free
+    healthCheckPath: /health
+    envVars:
+      - key: NODE_ENV
+        value: production
+      - key: PORT
+        value: 8080
+      - key: MAX_ROOMS
+        value: 60
+      - key: MAX_CONNECTIONS_PER_IP
+        value: 12
+      # Uncomment & set your allowed domains once live on CrazyGames to block third-party leeching:
+      # - key: ALLOWED_ORIGINS
+      #   value: crazygames.com,crazygames.io,localhost

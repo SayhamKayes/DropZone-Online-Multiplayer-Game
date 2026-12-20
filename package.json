@@ -1,0 +1,20 @@
+{
+  "name": "dropzone-25",
+  "version": "1.0.0",
+  "description": "Dropzone 25 Battle Royale FPS — CrazyGames Multiplayer Edition",
+  "private": true,
+  "scripts": {
+    "build:server": "tsc -p server/tsconfig.json",
+    "build:client": "vite build --config client/vite.config.mjs",
+    "build": "npm run build:server && npm run build:client",
+    "start:server": "node server/dist/server/src/index.js",
+    "dev:client": "vite --config client/vite.config.mjs --port 5173 --host",
+    "package:crazygames": "node scripts/package-crazygames.mjs"
+  },
+  "workspaces": [
+    "shared",
+    "server",
+    "client"
+  ],
+  "license": "ISC"
+}

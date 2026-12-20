@@ -1,0 +1,46 @@
+# ============================================================
+# Dropzone 25 — Security-First .gitignore
+# Keeps client source, all secrets/credentials, build outputs,
+# and CrazyGames ZIP bundles completely OUT of GitHub!
+# ============================================================
+
+# Private Client Source (not needed on Render server repo!)
+client/
+
+# Secrets, Environment Files & Credentials (NEVER commit these!)
+.env
+.env.*
+!.env.example
+!server/.env.example
+*.pem
+*.key
+*.crt
+*.p12
+*.pfx
+*credentials*.json
+*secret*.json
+service-account*.json
+secrets/
+.secrets/
+
+# Dependencies & Build Outputs
+node_modules/
+dist/
+build/
+server/dist/
+shared/dist/
+*.tsbuildinfo
+
+# CrazyGames Upload Bundle
+crazygames-upload.zip
+*.zip
+
+# Local IDE / AI / OS / Log files
+.claude/
+.vscode/
+.idea/
+*.log
+npm-debug.log*
+.DS_Store
+Thumbs.db
+

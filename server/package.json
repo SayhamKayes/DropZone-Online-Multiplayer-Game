@@ -1,0 +1,21 @@
+{
+  "name": "games_creation_server",
+  "version": "1.0.0",
+  "description": "Authoritative WebSocket multiplayer server for Dropzone 25",
+  "main": "dist/server/src/index.js",
+  "scripts": {
+    "build": "tsc -p tsconfig.json",
+    "start": "node dist/server/src/index.js",
+    "dev": "ts-node src/index.ts"
+  },
+  "dependencies": {
+    "express": "^4.19.2",
+    "ws": "^8.18.0",
+    "typescript": "^5.5.0"
+  },
+  "devDependencies": {
+    "@types/express": "^4.17.21",
+    "@types/ws": "^8.5.10",
+    "ts-node": "^10.9.2"
+  }
+}
