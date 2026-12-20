@@ -1,8 +1,8 @@
 <p align="center">
-  <img src="./assets/logo.svg" alt="DropZone — Online Multiplayer Battle Royale" width="460" />
+  <img src="./assets/logo.svg" alt="DropZone - Online Multiplayer Battle Royale" width="460" />
 </p>
 
-<h1 align="center">DropZone — 25-Player 3D Tactical Battle Royale FPS</h1>
+<h1 align="center">DropZone - 25-Player 3D Tactical Battle Royale FPS</h1>
 
 <p align="center">
   <strong>Authoritative WebSocket Multiplayer &bull; Three.js 3D Island &bull; PUBG-Style Enterable Houses &amp; Loot &bull; CrazyGames SDK v3 Ready</strong>
@@ -182,7 +182,7 @@ DropZone/
 
 ## 5. Core Gameplay Features (A–Z)
 
-- **Unarmed Battle Royale Drop:** Every human and bot spawns empty-handed (Fists) with zero weapons, armor, or meds — everyone must enter houses and loot after landing.
+- **Unarmed Battle Royale Drop:** Every human and bot spawns empty-handed (Fists) with zero weapons, armor, or meds - everyone must enter houses and loot after landing.
 - **40+ Enterable Houses & Hinged Doors:** Every house, warehouse, tower, and bunker has 4 hollow walls, flat terrain-cleared interior floor (zero Z-fighting), roof, doorstep, and an animated swinging door.
 - **Per-Match Randomized Loot:** Fresh random seed spawns 160+ interior & exterior items every match so weapon locations change every round.
 - **6 Distinct 3D Weapons (Ground Loot & Held Viewmodels):**
@@ -203,11 +203,11 @@ DropZone/
 
 ## 6. Security & Anti-Cheat Architecture
 
-1. **Server-Authoritative Physics & Combat:** Movement speed, collisions, fire rate, ammo, reload timing, loot/door interaction range, healing timers, and hitscan raycasts are validated exclusively on the server — browser DevTools cannot cheat speed, ammo, or wall-shots.
+1. **Server-Authoritative Physics & Combat:** Movement speed, collisions, fire rate, ammo, reload timing, loot/door interaction range, healing timers, and hitscan raycasts are validated exclusively on the server - browser DevTools cannot cheat speed, ammo, or wall-shots.
 2. **Origin Allowlist (`ALLOWED_ORIGINS`):** Rejects unauthorized third-party websites at WebSocket upgrade with `403 Forbidden`.
 3. **Anti-DoS Protection:** Per-IP connection cap (`MAX_CONNECTIONS_PER_IP`), per-socket rate limiter (`65 msgs/sec`), `8 KB` max WebSocket payload (`maxPayload`), and max room cap (`MAX_ROOMS`).
 4. **Input Sanitization & Hardened Headers:** All numeric packets are finite-checked and clamped; chat/usernames strip control characters; `X-Powered-By` disabled; `X-Content-Type-Options: nosniff`.
-5. **Secrets & Repo Hygiene:** `.gitignore` blocks `client/`, all `.env*` files, private keys, and credentials. **Never put secret API keys or database URLs in `client/`** — store them exclusively in Render Dashboard → Environment Variables.
+5. **Secrets & Repo Hygiene:** `.gitignore` blocks `client/`, all `.env*` files, private keys, and credentials. **Never put secret API keys or database URLs in `client/`** - store them exclusively in Render Dashboard → Environment Variables.
 
 ---
 
@@ -274,6 +274,6 @@ CrazyGames hosts only static client files (`.zip`). Deploy the WebSocket server 
 ## 10. How to Push Future Updates
 
 - **Client-only changes (UI, 3D models, audio, controls):** Test locally (`npm run build && npm run start:server`), run `npm run package:crazygames`, and upload the new `crazygames-upload.zip` under **Builds → Upload New Version** in CrazyGames Developer Portal.
-- **Server-only changes (Bot AI, weapon balance, zone speed, security):** Push to GitHub (`git push`) — Render automatically rebuilds and deploys the live server with zero ZIP re-upload needed.
+- **Server-only changes (Bot AI, weapon balance, zone speed, security):** Push to GitHub (`git push`) - Render automatically rebuilds and deploys the live server with zero ZIP re-upload needed.
 - **Full-stack / protocol changes (`shared/` + `server/` + `client/`):** Push the server update to GitHub first so Render deploys, then run `npm run package:crazygames` and upload the updated `crazygames-upload.zip` to CrazyGames.
 
