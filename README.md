@@ -1,5 +1,5 @@
 <p align="center">
-  <img src="./assets/logo.svg" alt="DropZone — Online Multiplayer Battle Royale" width="420" />
+  <img src="./assets/logo.svg" alt="DropZone — Online Multiplayer Battle Royale" width="460" />
 </p>
 
 <h1 align="center">DropZone — 25-Player 3D Tactical Battle Royale FPS</h1>
