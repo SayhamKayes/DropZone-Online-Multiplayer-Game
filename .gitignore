@@ -31,9 +31,10 @@ server/dist/
 shared/dist/
 *.tsbuildinfo
 
-# CrazyGames Upload Bundle
+# CrazyGames Upload Bundle & Media Preview Assets
 crazygames-upload.zip
 *.zip
+preview/
 
 # Local IDE / AI / OS / Log files
 .claude/

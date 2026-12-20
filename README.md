@@ -40,6 +40,26 @@
 
 ---
 
+## Screenshots & Gameplay Preview
+
+> All high-resolution 16:9 CrazyGames screenshots & the H.264 MP4 gameplay trailer are generated locally inside [`preview/`](./preview/) (excluded from Git via `.gitignore` to keep the server repository lightweight; ready for direct CrazyGames Developer Portal upload).
+
+- **Gameplay Trailer Video (1280×720 H.264 MP4):** [`preview/dropzone-trailer.mp4`](./preview/dropzone-trailer.mp4)
+
+| Intro Screen (Live 3D Battle Showcase) | AAA Full-Screen Main Lobby |
+| :---: | :---: |
+| ![DropZone Intro Screen](./preview/01-intro-screen.png) | ![DropZone Main Lobby](./preview/02-main-lobby.png) |
+
+| Camera, Graphics & Keymapping Settings | Full-Screen Pre-Match Loading |
+| :---: | :---: |
+| ![DropZone Settings](./preview/03-settings-camera.png) | ![DropZone Match Loading](./preview/04-match-loading.png) |
+
+| Live 3D Airdrop & TPP Gameplay | PUBG Backpack, Swap-Drop & Auto-Loot Limits |
+| :---: | :---: |
+| ![DropZone Skydive & Combat](./preview/05-skydive-gameplay.png) | ![DropZone Backpack UI](./preview/06-backpack-loot-ui.png) |
+
+---
+
 ## 2. Tech Stack & Tools Used
 
 | Layer | Technology | Purpose |
