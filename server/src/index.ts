@@ -292,7 +292,7 @@ wss.on('connection', (ws: TrackedSocket) => {
         .replace(/[\u0000-\u001f\u007f]/g, '')
         .trim()
         .slice(0, 18) || 'Survivor';
-      const client = room.addHuman(ws, safeName);
+      const client = room.addHuman(ws, safeName, msg.appearance);
       activeRoom = room;
       entityId = client.entityId;
       console.log(`[WS] ${client.playerState.username} (${entityId}) joined ${room.roomId} (${room.humans.size} humans)`);
@@ -302,6 +302,15 @@ wss.on('connection', (ws: TrackedSocket) => {
     if (!activeRoom || !entityId) return;
 
     switch (msg.type) {
+      case 'update_appearance':
+        activeRoom.updatePlayerAppearance(entityId, msg.appearance, msg.username);
+        break;
+      case 'set_fill_bots':
+        activeRoom.setFillBots(entityId, Boolean(msg.fillBots));
+        break;
+      case 'kick_player':
+        if (typeof msg.targetId === 'string') activeRoom.kickPlayer(entityId, msg.targetId.slice(0, 48));
+        break;
       case 'input': {
         const cleanInput = sanitizeInput(msg.input);
         if (cleanInput) activeRoom.handleInput(entityId, cleanInput);
@@ -309,6 +318,11 @@ wss.on('connection', (ws: TrackedSocket) => {
       }
       case 'pickup_item':
         if (typeof msg.lootId === 'string') activeRoom.handlePickupItem(entityId, msg.lootId.slice(0, 48));
+        break;
+      case 'loot_crate_item':
+        if (typeof msg.crateId === 'string' && typeof msg.itemId === 'string') {
+          activeRoom.handleLootCrateItem(entityId, msg.crateId.slice(0, 48), msg.itemId.slice(0, 48));
+        }
         break;
       case 'drop_item':
         if (msg.drop && typeof msg.drop === 'object') activeRoom.handleDropItem(entityId, msg.drop);
@@ -326,7 +340,7 @@ wss.on('connection', (ws: TrackedSocket) => {
         break;
       case 'start_now':
       case 'play_again':
-        activeRoom.startMatchNow();
+        activeRoom.startMatchNow(entityId);
         break;
       case 'grant_reward_pack':
         activeRoom.grantRewardPack(entityId);
