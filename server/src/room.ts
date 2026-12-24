@@ -7,6 +7,8 @@ import {
   CROUCH_SPEED,
   ChatMessage,
   CompactPlayerSnapshot,
+  DEFAULT_APPEARANCE,
+  DeathCrate,
   DropItemRequest,
   GRAVITY,
   ISLAND_HALF,
@@ -21,7 +23,9 @@ import {
   MatchSnapshot,
   PLAYER_EYE_HEIGHT_CROUCH,
   PLAYER_EYE_HEIGHT_STAND,
+  PLAYER_RADIUS,
   PlaneState,
+  PlayerAppearance,
   PlayerInputPacket,
   PlayerState,
   SPRINT_SPEED,
@@ -33,12 +37,15 @@ import {
   WeaponArchetype,
   ZoneState,
   buildSolidColliders,
+  canReachLoot,
   generateIslandLayout,
   generateRandomizedLoot,
+  getContainingBuilding,
   getTerrainHeight,
   getWalkableFloorHeight,
   raycastWorld,
   resolveWorldCollision,
+  sanitizeAppearance,
 } from '../../shared/src/index';
 import { BotController, createBotSkill } from './bot';
 
@@ -65,6 +72,8 @@ export class GameRoom {
   solids: SolidBox[] = [];
   doorStates: Record<string, boolean> = {};
   loot: LootItem[] = [];
+  crates: DeathCrate[] = [];
+  private crateSeq = 1;
   humans = new Map<string, HumanClient>();
   bots = new Map<string, BotController>();
   private botLastFireAt = new Map<string, number>();
@@ -72,6 +81,8 @@ export class GameRoom {
   phase: MatchPhase = 'lobby';
   phaseTimer = 10;
   tick = 0;
+  hostId: string | null = null;
+  fillBots = true;
 
   zone: ZoneState;
   plane: PlaneState;
@@ -90,12 +101,18 @@ export class GameRoom {
   constructor(roomId: string, isPrivate: boolean) {
     this.roomId = roomId;
     this.isPrivate = isPrivate;
+    // Private Custom Rooms: STRICTLY real players ONLY (zero bots!), waiting until Host clicks START MATCH!
+    this.fillBots = !isPrivate;
+    this.phase = isPrivate ? 'waiting' : 'lobby';
+    this.phaseTimer = isPrivate ? 0 : 8;
     this.island = generateIslandLayout(freshRandomSeed());
     this.rebuildWorldTables();
     this.zone = this.createInitialZone();
     this.plane = this.createInitialPlane();
     this.loot = generateRandomizedLoot(this.island, freshRandomSeed());
-    this.ensureBotFill();
+    if (!isPrivate) {
+      this.ensureBotFill();
+    }
   }
 
   private rebuildWorldTables() {
@@ -139,7 +156,13 @@ export class GameRoom {
   }
 
   private ensureBotFill() {
-    const targetBots = Math.max(0, MAX_PLAYERS - this.humans.size);
+    // Private Custom Rooms NEVER spawn bots — strictly real human players only!
+    if (this.isPrivate || this.phase === 'waiting') {
+      this.bots.clear();
+      this.botLastFireAt.clear();
+      return;
+    }
+    const targetBots = this.fillBots ? Math.max(0, MAX_PLAYERS - this.humans.size) : 0;
     const difficulties: BotDifficulty[] = ['Recruit', 'Skilled', 'Veteran', 'Ace'];
 
     while (this.bots.size > targetBots) {
@@ -183,7 +206,13 @@ export class GameRoom {
     return [ISLAND_HALF, Math.max(1, getTerrainHeight(ISLAND_HALF, ISLAND_HALF, this.island.seed)), ISLAND_HALF];
   }
 
-  private createEmptyPlayerState(entityId: string, username: string, color: number, startPos: [number, number, number]): PlayerState {
+  private createEmptyPlayerState(
+    entityId: string,
+    username: string,
+    color: number,
+    startPos: [number, number, number],
+    appearance: PlayerAppearance
+  ): PlayerState {
     // PUBG-style: completely empty-handed, zero weapons, zero armor, zero meds!
     return {
       entityId,
@@ -219,6 +248,7 @@ export class GameRoom {
       placement: 0,
       survivalTime: 0,
       color,
+      appearance,
     };
   }
 
@@ -246,23 +276,24 @@ export class GameRoom {
 
   isJoinable(): boolean {
     if (this.humans.size >= MAX_PLAYERS) return false;
-    return this.phase === 'lobby' || this.phase === 'dropping';
+    return this.phase === 'waiting' || this.phase === 'lobby' || this.phase === 'dropping';
   }
 
-  addHuman(ws: WebSocket, username: string): HumanClient {
+  addHuman(ws: WebSocket, username: string, rawAppearance?: PlayerAppearance): HumanClient {
     this.lastActivityAt = Date.now();
     const entityId = `p_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 7)}`;
     const cleanName = (username || 'Survivor').trim().slice(0, 18) || 'Survivor';
     const color = HUMAN_COLORS[this.humans.size % HUMAN_COLORS.length];
+    const appearance = sanitizeAppearance(rawAppearance, { ...DEFAULT_APPEARANCE, dressColor: color, parachuteColor: color });
 
     const startPos: [number, number, number] =
-      this.phase === 'lobby'
+      this.phase === 'waiting' || this.phase === 'lobby'
         ? this.getLobbySpawn()
         : this.phase === 'dropping'
           ? [...this.plane.position]
           : this.getSafeLateJoinSpawn();
 
-    const playerState = this.createEmptyPlayerState(entityId, cleanName, color, startPos);
+    const playerState = this.createEmptyPlayerState(entityId, cleanName, color, startPos, appearance);
 
     const client: HumanClient = {
       ws,
@@ -275,6 +306,9 @@ export class GameRoom {
     };
 
     this.humans.set(entityId, client);
+    if (!this.hostId) {
+      this.hostId = entityId;
+    }
 
     if (this.phase === 'lobby' || this.phase === 'dropping') {
       this.ensureBotFill();
@@ -287,10 +321,14 @@ export class GameRoom {
       playerId: entityId,
       island: this.island,
       loot: this.loot.filter((l) => !l.pickedUp),
+      crates: this.crates,
       doorStates: { ...this.doorStates },
       snapshot: this.buildSnapshot(),
       recentKills: this.recentKills.slice(-6),
     });
+
+    // Immediately notify everyone in the room so 25-slot Custom Room lobby updates instantaneously!
+    this.broadcast({ type: 'snapshot', snapshot: this.buildSnapshot() });
 
     return client;
   }
@@ -306,6 +344,42 @@ export class GameRoom {
   removeHuman(entityId: string) {
     this.humans.delete(entityId);
     this.lastActivityAt = Date.now();
+    if (this.hostId === entityId) {
+      const next = this.humans.keys().next().value;
+      this.hostId = next ?? null;
+    }
+    if (this.humans.size > 0) {
+      this.broadcast({ type: 'snapshot', snapshot: this.buildSnapshot() });
+    }
+  }
+
+  updatePlayerAppearance(entityId: string, rawAppearance: PlayerAppearance, username?: string) {
+    const client = this.humans.get(entityId);
+    if (!client) return;
+    client.playerState.appearance = sanitizeAppearance(rawAppearance, client.playerState.appearance);
+    client.playerState.color = client.playerState.appearance.dressColor;
+    if (typeof username === 'string') {
+      const clean = username.replace(/[\u0000-\u001f\u007f]/g, '').trim().slice(0, 18);
+      if (clean) client.playerState.username = clean;
+    }
+    this.broadcast({ type: 'snapshot', snapshot: this.buildSnapshot() });
+  }
+
+  setFillBots(requesterId: string, fillBots: boolean) {
+    // Private Custom Rooms are strictly real players only (no bots)
+    if (this.isPrivate) return;
+    if (requesterId !== this.hostId) return;
+    this.fillBots = Boolean(fillBots);
+    this.broadcast({ type: 'snapshot', snapshot: this.buildSnapshot() });
+  }
+
+  kickPlayer(requesterId: string, targetId: string) {
+    if (!this.isPrivate || requesterId !== this.hostId || requesterId === targetId) return;
+    const target = this.humans.get(targetId);
+    if (!target) return;
+    this.sendTo(target, { type: 'error', message: 'You were removed from the room by the Host.' });
+    target.ws.close(1000, 'Kicked by host');
+    this.removeHuman(targetId);
   }
 
   handleInput(entityId: string, input: PlayerInputPacket) {
@@ -324,6 +398,7 @@ export class GameRoom {
     if (!item) return;
     const d = Math.hypot(item.position[0] - client.playerState.position[0], item.position[2] - client.playerState.position[2]);
     if (d > 4.2) return;
+    if (!canReachLoot(client.playerState.position, item.position, this.solids, this.doorStates)) return;
 
     const pickedIds: string[] = [];
     const added: LootItem[] = [];
@@ -331,6 +406,107 @@ export class GameRoom {
     if (pickedIds.length > 0 || added.length > 0) {
       this.broadcast({ type: 'loot_update', pickedIds, added: added.length ? added : undefined });
     }
+  }
+
+  handleLootCrateItem(entityId: string, crateId: string, itemId: string) {
+    const client = this.humans.get(entityId);
+    if (!client || !client.playerState.isAlive || client.playerState.inPlane || client.playerState.skydiving) return;
+    const crateIdx = this.crates.findIndex((c) => c.id === crateId);
+    if (crateIdx === -1) return;
+    const crate = this.crates[crateIdx];
+    const d = Math.hypot(crate.position[0] - client.playerState.position[0], crate.position[2] - client.playerState.position[2]);
+    if (d > 4.4) return;
+    if (!canReachLoot(client.playerState.position, crate.position, this.solids, this.doorStates)) return;
+
+    const itemIdx = crate.items.findIndex((i) => i.id === itemId && !i.pickedUp);
+    if (itemIdx === -1) return;
+
+    const pickedIds: string[] = [];
+    const added: LootItem[] = [];
+    this.applyLootPickup(client.playerState, crate.items[itemIdx], pickedIds, added);
+
+    if (pickedIds.length > 0) {
+      crate.items.splice(itemIdx, 1);
+      if (added.length > 0) {
+        this.broadcast({ type: 'loot_update', pickedIds: [], added });
+      }
+      if (crate.items.length === 0) {
+        this.crates.splice(crateIdx, 1);
+        this.broadcast({ type: 'crate_update', removedCrateId: crate.id });
+      } else {
+        this.broadcast({ type: 'crate_update', crate });
+      }
+    }
+  }
+
+  private spawnDeathCrate(victim: PlayerState) {
+    const x = Math.round(victim.position[0] * 100) / 100;
+    const z = Math.round(victim.position[2] * 100) / 100;
+    const y = Math.round(getWalkableFloorHeight(x, z, this.island.seed, this.island.buildings, victim.position[1]) * 100) / 100;
+    const pos: [number, number, number] = [x, y, z];
+    const building = getContainingBuilding(x, z, this.island.buildings);
+
+    const items: LootItem[] = [];
+    const makeId = () => `ci_${++this.lootSeq}_${Math.random().toString(36).slice(2, 5)}`;
+
+    // Pack every carried weapon with exact remaining ammo + reserve
+    for (const slot of victim.weapons) {
+      if (!slot) continue;
+      items.push({
+        id: makeId(),
+        kind: 'weapon',
+        weaponId: slot.weaponId,
+        amount: 1,
+        ammoInMag: slot.ammo,
+        ammoReserve: slot.reserve,
+        position: pos,
+        pickedUp: false,
+      });
+    }
+
+    // Pack remaining Armor Vest
+    if (victim.armor > 0) {
+      const amt = Math.ceil(victim.armor);
+      const kind: LootKind = amt >= 80 ? 'armor3' : amt >= 50 ? 'armor2' : 'armor1';
+      items.push({ id: makeId(), kind, amount: amt, position: pos, pickedUp: false });
+    }
+
+    // Pack all Med Kits, First Aid Kits, Painkillers, and Energy Drinks
+    for (let i = 0; i < victim.medkits; i++) {
+      items.push({ id: makeId(), kind: 'medkit', amount: 1, position: pos, pickedUp: false });
+    }
+    for (let i = 0; i < victim.firstAids; i++) {
+      items.push({ id: makeId(), kind: 'firstaid', amount: 1, position: pos, pickedUp: false });
+    }
+    for (let i = 0; i < victim.painkillers; i++) {
+      items.push({ id: makeId(), kind: 'painkiller', amount: 1, position: pos, pickedUp: false });
+    }
+    for (let i = 0; i < victim.energyDrinks; i++) {
+      items.push({ id: makeId(), kind: 'energydrink', amount: 1, position: pos, pickedUp: false });
+    }
+
+    // Clear victim's inventory after packing into their Death Crate
+    victim.weapons = [null, null, null];
+    victim.activeSlot = -1;
+    victim.weaponId = 'Unarmed';
+    victim.ammoCount = 0;
+    victim.totalAmmo = 0;
+    victim.armor = 0;
+    victim.medkits = 0;
+    victim.firstAids = 0;
+    victim.painkillers = 0;
+    victim.energyDrinks = 0;
+
+    const crate: DeathCrate = {
+      id: `crate_${++this.crateSeq}_${Math.random().toString(36).slice(2, 5)}`,
+      ownerName: victim.username,
+      position: pos,
+      buildingId: building?.id,
+      items,
+      createdAt: Date.now(),
+    };
+    this.crates.push(crate);
+    this.broadcast({ type: 'crate_update', crate });
   }
 
   handleDropItem(entityId: string, drop: DropItemRequest) {
@@ -350,7 +526,7 @@ export class GameRoom {
     const door = this.island.doors.find((d) => d.id === doorId);
     if (!door) return;
     const dist = Math.hypot(door.centerX - client.playerState.position[0], door.centerZ - client.playerState.position[2]);
-    if (dist > 4.0) return;
+    if (dist > 4.0 || Math.abs(door.hingeY - client.playerState.position[1]) > 2.2) return;
 
     const current = Boolean(this.doorStates[doorId]);
     const next = forceOpen ? true : !current;
@@ -365,7 +541,7 @@ export class GameRoom {
     const rawX = ps.position[0] - Math.sin(angle) * dist;
     const rawZ = ps.position[2] - Math.cos(angle) * dist;
     const [x, z] = resolveWorldCollision(rawX, rawZ, ps.position[1], this.solids, this.doorStates, 0.25);
-    const y = getWalkableFloorHeight(x, z, this.island.seed, this.island.buildings) + 0.42;
+    const y = getWalkableFloorHeight(x, z, this.island.seed, this.island.buildings, ps.position[1]) + 0.42;
     return [Math.round(x * 100) / 100, Math.round(y * 100) / 100, Math.round(z * 100) / 100];
   }
 
@@ -471,10 +647,21 @@ export class GameRoom {
     ps.energyDrinks = Math.min(6, ps.energyDrinks + 1);
   }
 
-  startMatchNow() {
-    if (this.phase === 'lobby') {
+  startMatchNow(requesterId?: string) {
+    if (this.phase === 'waiting') {
+      // Private Custom Room: ONLY the Room Creator (Host) can start the match!
+      if (this.isPrivate && requesterId && requesterId !== this.hostId) {
+        const c = this.humans.get(requesterId);
+        if (c) this.sendTo(c, { type: 'error', message: 'Only the Room Creator (Host) can start the match.' });
+        return;
+      }
+      this.beginDropPhase();
+    } else if (this.phase === 'lobby') {
       this.beginDropPhase();
     } else if (this.phase === 'ending') {
+      if (this.isPrivate && requesterId && requesterId !== this.hostId) {
+        return;
+      }
       this.startNewRound();
     }
   }
@@ -486,9 +673,10 @@ export class GameRoom {
     this.plane.active = true;
     this.ensureBotFill();
 
-    // Fresh randomized loot + reset all doors closed for the real match!
+    // Fresh randomized loot + reset all doors closed & clear old Death Crates!
     for (const d of this.island.doors) this.doorStates[d.id] = false;
     this.loot = generateRandomizedLoot(this.island, freshRandomSeed());
+    this.crates = [];
 
     for (const h of this.humans.values()) {
       const ps = h.playerState;
@@ -503,11 +691,12 @@ export class GameRoom {
       bot.resetForNewRound(this.plane.position);
     }
 
-    // Push fresh randomized loot & closed doors to every player
+    // Push fresh randomized loot, empty crates & closed doors to every player
     this.broadcast({
       type: 'new_round',
       island: this.island,
       loot: this.loot,
+      crates: [],
       doorStates: { ...this.doorStates },
       snapshot: this.buildSnapshot(),
     });
@@ -519,10 +708,12 @@ export class GameRoom {
     this.zone = this.createInitialZone();
     this.plane = this.createInitialPlane();
     this.recentKills = [];
+    this.crates = [];
     this.winnerId = undefined;
     this.winnerName = undefined;
-    this.phase = 'lobby';
-    this.phaseTimer = 8;
+    // Private rooms return to Host-controlled Waiting Lobby; Public rooms return to fast countdown lobby
+    this.phase = this.isPrivate ? 'waiting' : 'lobby';
+    this.phaseTimer = this.isPrivate ? 0 : 8;
     this.loot = generateRandomizedLoot(this.island, freshRandomSeed());
     this.bots.clear();
     this.botLastFireAt.clear();
@@ -536,12 +727,15 @@ export class GameRoom {
       ps.skydiving = false;
     }
 
-    this.ensureBotFill();
+    if (!this.isPrivate) {
+      this.ensureBotFill();
+    }
 
     this.broadcast({
       type: 'new_round',
       island: this.island,
       loot: this.loot,
+      crates: [],
       doorStates: { ...this.doorStates },
       snapshot: this.buildSnapshot(),
     });
@@ -551,6 +745,15 @@ export class GameRoom {
     if (this.humans.size === 0) return;
 
     this.tick++;
+
+    // Private Custom Room Waiting Lobby: NEVER auto-starts! Wait cleanly for Host click.
+    if (this.phase === 'waiting') {
+      if (this.tick % 10 === 0) {
+        this.broadcast({ type: 'snapshot', snapshot: this.buildSnapshot() });
+      }
+      return;
+    }
+
     const now = Date.now();
     const shotsThisTick: ShotVisualEvent[] = [];
     const pickedLootIds: string[] = [];
@@ -616,7 +819,8 @@ export class GameRoom {
         this.solids,
         this.doorStates,
         allStates,
-        this.loot
+        this.loot,
+        this.crates
       );
       this.simulatePlayer(bot.playerState, inp, dt, now, allStates, shotsThisTick, pickedLootIds, addedLootItems, null);
     }
@@ -812,8 +1016,9 @@ export class GameRoom {
       ps.position[0] = Math.max(18, Math.min(ISLAND_SIZE - 18, ps.position[0] + moveX * 25 * dt));
       ps.position[2] = Math.max(18, Math.min(ISLAND_SIZE - 18, ps.position[2] + moveZ * 25 * dt));
       const fallSpeed = ps.position[1] < 38 ? 11.5 : 29;
+      const prevY = ps.position[1];
       ps.position[1] -= fallSpeed * dt;
-      const groundY = getWalkableFloorHeight(ps.position[0], ps.position[2], this.island.seed, this.island.buildings);
+      const groundY = getWalkableFloorHeight(ps.position[0], ps.position[2], this.island.seed, this.island.buildings, prevY);
       if (ps.position[1] <= groundY) {
         ps.position[1] = groundY;
         ps.velocity[1] = 0;
@@ -843,7 +1048,7 @@ export class GameRoom {
     ps.position[0] = rx;
     ps.position[2] = rz;
 
-    const floorY = getWalkableFloorHeight(rx, rz, this.island.seed, this.island.buildings);
+    const floorY = getWalkableFloorHeight(rx, rz, this.island.seed, this.island.buildings, ps.position[1]);
     const onGround = ps.position[1] <= floorY + 0.1;
     if (onGround && input.jump) {
       ps.velocity[1] = JUMP_SPEED;
@@ -928,11 +1133,11 @@ export class GameRoom {
 
   private handleInteract(ps: PlayerState, pickedIds: string[], addedOut: LootItem[]) {
     let nearestLoot: LootItem | null = null;
-    let lootDist = 3.2;
+    let lootDist = 3.1;
     for (const item of this.loot) {
       if (item.pickedUp) continue;
       const d = Math.hypot(item.position[0] - ps.position[0], item.position[2] - ps.position[2]);
-      if (d < lootDist) {
+      if (d < lootDist && canReachLoot(ps.position, item.position, this.solids, this.doorStates)) {
         lootDist = d;
         nearestLoot = item;
       }
@@ -941,17 +1146,22 @@ export class GameRoom {
     let nearestDoorId: string | null = null;
     let doorDist = 3.4;
     for (const door of this.island.doors) {
+      if (Math.abs(door.hingeY - ps.position[1]) > 2.2) continue;
       const d = Math.hypot(door.centerX - ps.position[0], door.centerZ - ps.position[2]);
       if (d < doorDist) {
+        // Bots ONLY open closed doors — NEVER close an open door in their own face!
+        if (ps.isBot && this.doorStates[door.id]) continue;
         doorDist = d;
         nearestDoorId = door.id;
       }
     }
 
     if (nearestDoorId && (!nearestLoot || (!this.doorStates[nearestDoorId] && doorDist <= lootDist + 0.6))) {
-      const nextOpen = !this.doorStates[nearestDoorId];
-      this.doorStates[nearestDoorId] = nextOpen;
-      this.broadcast({ type: 'door_update', doorId: nearestDoorId, open: nextOpen });
+      const nextOpen = ps.isBot ? true : !this.doorStates[nearestDoorId];
+      if (nextOpen !== Boolean(this.doorStates[nearestDoorId])) {
+        this.doorStates[nearestDoorId] = nextOpen;
+        this.broadcast({ type: 'door_update', doorId: nearestDoorId, open: nextOpen });
+      }
       return;
     }
 
@@ -960,10 +1170,47 @@ export class GameRoom {
       return;
     }
 
+    // Bots can also loot reachable Death Crates directly when standing beside them!
+    if (ps.isBot) {
+      for (let ci = 0; ci < this.crates.length; ci++) {
+        const crate = this.crates[ci];
+        if (crate.items.length === 0) continue;
+        const cd = Math.hypot(crate.position[0] - ps.position[0], crate.position[2] - ps.position[2]);
+        if (cd < 3.2 && canReachLoot(ps.position, crate.position, this.solids, this.doorStates)) {
+          const hasPrimary = Boolean(ps.weapons[0] && ps.weapons[1]);
+          const itemIdx = crate.items.findIndex((it) => {
+            if (it.kind === 'weapon') return !hasPrimary;
+            if (it.kind.startsWith('armor')) return it.amount > ps.armor;
+            if (it.kind === 'medkit') return ps.medkits < 2;
+            if (it.kind === 'firstaid') return ps.firstAids < 3;
+            if (it.kind === 'painkiller') return ps.painkillers < 2;
+            if (it.kind === 'energydrink') return ps.energyDrinks < 3;
+            return false;
+          });
+          if (itemIdx !== -1) {
+            const subPicked: string[] = [];
+            this.applyLootPickup(ps, crate.items[itemIdx], subPicked, addedOut);
+            if (subPicked.length > 0) {
+              crate.items.splice(itemIdx, 1);
+              if (crate.items.length === 0) {
+                this.crates.splice(ci, 1);
+                this.broadcast({ type: 'crate_update', removedCrateId: crate.id });
+              } else {
+                this.broadcast({ type: 'crate_update', crate });
+              }
+              return;
+            }
+          }
+        }
+      }
+    }
+
     if (nearestDoorId) {
-      const nextOpen = !this.doorStates[nearestDoorId];
-      this.doorStates[nearestDoorId] = nextOpen;
-      this.broadcast({ type: 'door_update', doorId: nearestDoorId, open: nextOpen });
+      const nextOpen = ps.isBot ? true : !this.doorStates[nearestDoorId];
+      if (nextOpen !== Boolean(this.doorStates[nearestDoorId])) {
+        this.doorStates[nearestDoorId] = nextOpen;
+        this.broadcast({ type: 'door_update', doorId: nearestDoorId, open: nextOpen });
+      }
     }
   }
 
@@ -1088,7 +1335,7 @@ export class GameRoom {
       const cosP = Math.cos(pitch);
       const dir: [number, number, number] = [-Math.sin(yaw) * cosP, Math.sin(pitch), -Math.cos(yaw) * cosP];
 
-      // Full PUBG Ballistics Occlusion: walls, roofs, floors, closed doors, rocks, crates, tree trunks & terrain hills!
+      // Full PUBG Ballistics Occlusion: walls, roofs, floors, closed doors, rocks, crates, tree trunks + foliage & terrain hills!
       const maxDist = raycastWorld(origin, dir, this.solids, this.doorStates, this.island.seed, weapon.range);
 
       let hitPlayer: PlayerState | null = null;
@@ -1098,8 +1345,19 @@ export class GameRoom {
       for (const target of allStates) {
         if (target.entityId === shooter.entityId || !target.isAlive || target.inPlane || target.skydiving) continue;
         const height = target.stance === 'crouch' ? 1.35 : 1.85;
-        const res = rayIntersectCylinder(origin, dir, target.position, 0.56, height, hitDist);
+        // Hit cylinder radius strictly matches PLAYER_RADIUS (0.42) so body never pokes through a wall!
+        const res = rayIntersectCylinder(origin, dir, target.position, PLAYER_RADIUS, height, hitDist);
         if (res !== null && res.t < hitDist) {
+          // Double-verify unobstructed path all the way to the victim's actual body centerline (0% wall/tree/rock penetration!)
+          const cx = target.position[0] - origin[0];
+          const cy = Math.max(target.position[1] + 0.25, Math.min(target.position[1] + height - 0.1, res.hitY)) - origin[1];
+          const cz = target.position[2] - origin[2];
+          const cDist = Math.hypot(cx, cy, cz);
+          if (cDist > 0.2) {
+            const cDir: [number, number, number] = [cx / cDist, cy / cDist, cz / cDist];
+            const blockDist = raycastWorld(origin, cDir, this.solids, this.doorStates, this.island.seed, cDist);
+            if (blockDist < cDist - 0.28) continue; // Blocked by wall, roof, door, tree, rock, or hill!
+          }
           hitDist = res.t;
           hitPlayer = target;
           isHeadshot = res.hitY >= target.position[1] + height * 0.74;
@@ -1177,6 +1435,11 @@ export class GameRoom {
         attacker.killCount++;
       }
 
+      // Drop PUBG-style Death Crate (Dead Box) containing all of the eliminated player's loot!
+      if (this.phase === 'active' || this.phase === 'dropping') {
+        this.spawnDeathCrate(victim);
+      }
+
       const event: KillEvent = {
         id: `k_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
         timestamp: Date.now(),
@@ -1251,13 +1514,19 @@ export class GameRoom {
         kills: p.killCount,
         placement: p.placement,
         color: p.color,
+        appearance: p.appearance,
       };
     });
+
+    const hostClient = this.hostId ? this.humans.get(this.hostId) : null;
 
     return {
       roomId: this.roomId,
       isPrivate: this.isPrivate,
       isJoinable: this.isJoinable(),
+      hostId: this.hostId,
+      hostName: hostClient ? hostClient.playerState.username : 'Host',
+      fillBots: this.fillBots,
       phase: this.phase,
       phaseTimer: Math.max(0, Math.round(this.phaseTimer * 10) / 10),
       tick: this.tick,
